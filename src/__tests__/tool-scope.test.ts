@@ -12,6 +12,8 @@ import { ALL_TOOLS } from '../tools/index.js';
  */
 describe('ALL_TOOLS scope boundary', () => {
   const EXPECTED_TOOL_NAMES = [
+    // Companies
+    'bitdefender_list_companies',
     // Network
     'bitdefender_list_endpoints',
     'bitdefender_get_endpoint',
@@ -32,10 +34,10 @@ describe('ALL_TOOLS scope boundary', () => {
     'bitdefender_get_report_download_links',
   ].sort();
 
-  it("exposes exactly this connector's 13 read-only tools - nothing more, nothing less", () => {
+  it("exposes exactly this connector's 14 read-only tools - nothing more, nothing less", () => {
     const names = ALL_TOOLS.map((t) => t.name).sort();
     expect(names).toEqual(EXPECTED_TOOL_NAMES);
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(14);
   });
 
   it('never exposes a tool backed by a mutating (create/update/delete/move/set/add/remove) method', () => {

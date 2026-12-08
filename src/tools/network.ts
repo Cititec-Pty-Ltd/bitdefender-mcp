@@ -9,7 +9,14 @@ import {
 } from '../client.js';
 import type { EndpointFilters, NetworkInventoryFilters } from '../types.js';
 import type { CallToolResult } from './types.js';
-import { errorResult, PAGE_PARAMS_PROPERTIES, requireCredentials, textResult } from './shared.js';
+import {
+  COMPANY_ID_PROPERTY,
+  errorResult,
+  PAGE_PARAMS_PROPERTIES,
+  requireCredentials,
+  resolveParentId,
+  textResult,
+} from './shared.js';
 
 const ENDPOINT_FILTERS_SCHEMA = {
   type: 'object',
@@ -66,11 +73,12 @@ export const NETWORK_TOOLS: Tool[] = [
   {
     name: 'bitdefender_list_endpoints',
     description:
-      "List managed/unmanaged endpoints (computers, VMs, EC2 instances) - name, FQDN, IP, MAC addresses, AD SID, group, and installed-agent flags. Endpoint IDs from this response are required by bitdefender_get_endpoint. Scope to a group with parentId (from bitdefender_list_custom_groups); omit for the root of the Network Inventory. Returns a paginated envelope: page/pagesCount/perPage/total/items.",
+      "List managed/unmanaged endpoints (computers, VMs, EC2 instances) - name, FQDN, IP, MAC addresses, AD SID, group, and installed-agent flags. Endpoint IDs from this response are required by bitdefender_get_endpoint. Scope to a group with parentId (from bitdefender_list_custom_groups), or to a child company of a partner key with companyId (from bitdefender_list_companies); omit both for the root of the key's own company. Returns a paginated envelope: page/pagesCount/perPage/total/items.",
     inputSchema: {
       type: 'object',
       properties: {
-        parentId: { type: 'string', description: 'Group ID to scope the listing to. Defaults to Computers and Groups (root).' },
+        parentId: { type: 'string', description: "Group or company ID to scope the listing to. Defaults to the API key's own company (Computers and Groups)." },
+        ...COMPANY_ID_PROPERTY,
         isManaged: { type: 'boolean', description: 'True to return only managed endpoints. Omit to return both managed and unmanaged.' },
         filters: ENDPOINT_FILTERS_SCHEMA,
         ...PAGE_PARAMS_PROPERTIES,
@@ -103,11 +111,12 @@ export const NETWORK_TOOLS: Tool[] = [
   {
     name: 'bitdefender_list_network_inventory',
     description:
-      'List Network Inventory items (groups, computers, virtual machines, EC2 instances) under a container, with per-type detail. Broader than bitdefender_list_endpoints, which returns only endpoints - this also returns group nodes and lets you filter by item type. Returns a paginated envelope: page/pagesCount/perPage/total/items.',
+      'List Network Inventory items (groups, computers, virtual machines, EC2 instances) under a container, with per-type detail. Broader than bitdefender_list_endpoints, which returns only endpoints - this also returns group nodes and lets you filter by item type. For a partner key, pass companyId (from bitdefender_list_companies) to list a child company. Returns a paginated envelope: page/pagesCount/perPage/total/items.',
     inputSchema: {
       type: 'object',
       properties: {
-        parentId: { type: 'string', description: 'Container ID to scope the listing to. Defaults to the root of the Network Inventory.' },
+        parentId: { type: 'string', description: "Container (group or company) ID to scope the listing to. Defaults to the API key's own company." },
+        ...COMPANY_ID_PROPERTY,
         filters: NETWORK_INVENTORY_FILTERS_SCHEMA,
         ...PAGE_PARAMS_PROPERTIES,
       },
@@ -140,9 +149,11 @@ export async function handleNetworkTool(name: string, args: Record<string, unkno
 
   try {
     if (name === 'bitdefender_list_endpoints') {
+      const scope = resolveParentId(args);
+      if ('error' in scope) return scope.error;
       return textResult(
         await getEndpointsList(creds!, {
-          parentId: args.parentId as string | undefined,
+          parentId: scope.parentId,
           isManaged: args.isManaged as boolean | undefined,
           filters: args.filters as EndpointFilters | undefined,
           page: args.page as number | undefined,
@@ -160,9 +171,11 @@ export async function handleNetworkTool(name: string, args: Record<string, unkno
     }
 
     if (name === 'bitdefender_list_network_inventory') {
+      const scope = resolveParentId(args);
+      if ('error' in scope) return scope.error;
       return textResult(
         await getNetworkInventoryItems(creds!, {
-          parentId: args.parentId as string | undefined,
+          parentId: scope.parentId,
           filters: args.filters as NetworkInventoryFilters | undefined,
           page: args.page as number | undefined,
           perPage: args.perPage as number | undefined,

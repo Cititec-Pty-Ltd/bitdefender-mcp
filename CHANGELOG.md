@@ -8,6 +8,10 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ### Added
 
+- `BITDEFENDER_AUTH_MODE=basic|service`. `service` sends a GravityZone service API key (Accounts > Service API keys) in the `X-API-Key` header instead of HTTP Basic. The default, `basic`, is unchanged; any other value stops the server at startup. 401/403 errors now name the method and the auth mode, never the key.
+- `bitdefender_list_companies` (Companies API, read-only): `getCompaniesList` for a partner key's child companies, or `getCompanyDetails` for one company. Needs the Companies API on the key.
+- `companyId` on `bitdefender_list_endpoints` and `bitdefender_list_network_inventory` (sent as `parentId`), and on `bitdefender_list_quarantine_items` (filtered per page, because GravityZone has no company parameter there), so endpoints under child companies can be reached.
+
 - Initial v1 release: 10 read-only tools covering endpoint/network inventory (endpoints, managed-endpoint detail, custom groups, network inventory items, scan tasks), security policies, the account-wide malware-hash Blocklist, and scheduled/instant reports. HTTP Basic authentication (API key as username, empty password) against Bitdefender GravityZone's **JSON-RPC 2.0** API - a new call shape for this catalog (every other Conduit sidecar calls REST). See README's Authentication and Scope sections for the full accounting of excluded mutating methods and the credential-scope finding (a GravityZone API key is scoped per API area, not per method).
 - Read-only incident and quarantine tools contributed by Adrian Waterfall (@AdrianCititec) in #5: `bitdefender_list_incidents` and `bitdefender_get_incident` (Incidents API v1.2, with filters, date-pair validation, and pagination) and `bitdefender_list_quarantine_items` (quarantine/computers v1.0).
 - `BITDEFENDER_MAX_UPSTREAM_BYTES` setting. Default 16 MiB, ceiling 128 MiB; missing, blank, invalid, or non-positive values fall back to the default.
