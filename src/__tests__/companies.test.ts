@@ -27,17 +27,111 @@ describe('partner companies', () => {
   }
 
   describe('bitdefender_list_companies', () => {
-    it('calls companies/getCompaniesList with parentId and paging', async () => {
-      fetchMock.mockResolvedValueOnce(
-        jsonRpcSuccessResponse({ page: 1, pagesCount: 1, perPage: 30, total: 1, items: [{ id: CHILD, name: 'Example Co' }] }),
+    const PARTNER = '5e0f000000000000000000aa';
+    const FOLDER = '5e0f000000000000000000bb';
+    const NETWORK_FOLDER = '5e0f000000000000000000cc';
+    const NETWORK_URL = 'https://cloud.gravityzone.bitdefender.com/v1.0/jsonrpc/network';
+
+    /** The root of a partner key's Network Inventory: a "Companies" and a "Network" folder. */
+    function rootPage(): Response {
+      return jsonRpcSuccessResponse({
+        page: 1,
+        pagesCount: 1,
+        perPage: 100,
+        total: 2,
+        items: [
+          { id: FOLDER, name: 'Companies', type: 2, parentId: PARTNER, companyId: PARTNER },
+          { id: NETWORK_FOLDER, name: 'Network', type: 2, parentId: PARTNER, companyId: PARTNER },
+        ],
+      });
+    }
+
+    it('without companyId, lists the type-1 companies in the root "Companies" folder with the same paging', async () => {
+      fetchMock.mockResolvedValueOnce(rootPage()).mockResolvedValueOnce(
+        jsonRpcSuccessResponse({
+          page: 2,
+          pagesCount: 13,
+          perPage: 5,
+          total: 65,
+          items: [
+            { id: CHILD, name: 'Example Co', type: 1, companyId: PARTNER, details: { isSuspended: false } },
+            { id: '5e0f000000000000000000dd', name: 'Sample Pty', type: 1, companyId: PARTNER },
+          ],
+        }),
       );
+
+      const result = await runWithCredentials(creds, () =>
+        handleCompanyTool('bitdefender_list_companies', { page: 2, perPage: 5 }),
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(sent(0).url).toBe(NETWORK_URL);
+      expect(sent(0).body.method).toBe('getNetworkInventoryItems');
+      expect(sent(0).body.params.parentId).toBeUndefined();
+      expect(sent(1).url).toBe(NETWORK_URL);
+      expect(sent(1).body.params).toEqual({ parentId: FOLDER, page: 2, perPage: 5 });
+      const out = JSON.parse(textOf(result));
+      expect(out).toMatchObject({ page: 2, pagesCount: 13, perPage: 5, total: 65, companiesFolderId: FOLDER });
+      expect(out.items.map((i: { name: string }) => i.name)).toEqual(['Example Co', 'Sample Pty']);
+    });
+
+    it('looks for the folder under parentId when one is given, and keeps only type-1 items', async () => {
+      fetchMock.mockResolvedValueOnce(rootPage()).mockResolvedValueOnce(
+        jsonRpcSuccessResponse({
+          page: 1,
+          pagesCount: 1,
+          perPage: 30,
+          total: 2,
+          items: [
+            { id: CHILD, name: 'Example Co', type: 1 },
+            { id: 'g9', name: 'Some group', type: 4 },
+          ],
+        }),
+      );
+
+      const result = await runWithCredentials(creds, () =>
+        handleCompanyTool('bitdefender_list_companies', { parentId: PARTNER }),
+      );
+
+      expect(sent(0).body.params.parentId).toBe(PARTNER);
+      expect(sent(1).body.params.parentId).toBe(FOLDER);
+      expect(JSON.parse(textOf(result)).items).toEqual([{ id: CHILD, name: 'Example Co', type: 1 }]);
+    });
+
+    it('searches further pages of the root for the folder', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonRpcSuccessResponse({ page: 1, pagesCount: 2, perPage: 100, total: 101, items: [{ id: 'x', name: 'Network', type: 2 }] }),
+        )
+        .mockResolvedValueOnce(
+          jsonRpcSuccessResponse({ page: 2, pagesCount: 2, perPage: 100, total: 101, items: [{ id: FOLDER, name: 'Companies', type: 2 }] }),
+        )
+        .mockResolvedValueOnce(jsonRpcSuccessResponse({ page: 1, pagesCount: 1, perPage: 30, total: 0, items: [] }));
+
+      const result = await runWithCredentials(creds, () => handleCompanyTool('bitdefender_list_companies', {}));
+
+      expect(result.isError).toBeUndefined();
+      expect(sent(1).body.params.page).toBe(2);
+      expect(sent(2).body.params.parentId).toBe(FOLDER);
+    });
+
+    it('falls back to companies/getCompaniesList only when there is no "Companies" folder', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          // A folder must be type 2: a company named "Companies" does not count.
+          jsonRpcSuccessResponse({ page: 1, pagesCount: 1, perPage: 100, total: 1, items: [{ id: 'c1', name: 'Companies', type: 1 }] }),
+        )
+        .mockResolvedValueOnce(
+          jsonRpcSuccessResponse({ page: 2, pagesCount: 2, perPage: 50, total: 51, items: [{ id: CHILD, name: 'Example Co' }] }),
+        );
 
       const result = await runWithCredentials(creds, () =>
         handleCompanyTool('bitdefender_list_companies', { parentId: 'p1', page: 2, perPage: 50 }),
       );
 
       expect(result.isError).toBeUndefined();
-      const { url, body } = sent();
+      const { url, body } = sent(1);
       expect(url).toBe(COMPANIES_URL);
       expect(body.method).toBe('getCompaniesList');
       expect(body.params).toEqual({ parentId: 'p1', page: 2, perPage: 50 });
@@ -58,19 +152,31 @@ describe('partner companies', () => {
       expect(JSON.parse(textOf(result)).type).toBe(1);
     });
 
-    it('explains when the Control Center has no getCompaniesList', async () => {
-      fetchMock.mockResolvedValueOnce(jsonRpcErrorResponse(-32601, 'Method not found'));
+    it('a clear error when there is no folder and no getCompaniesList', async () => {
+      fetchMock
+        .mockResolvedValueOnce(jsonRpcSuccessResponse({ page: 1, pagesCount: 1, perPage: 100, total: 0, items: [] }))
+        .mockResolvedValueOnce(jsonRpcErrorResponse(-32601, 'Method not found'));
 
       const result = await runWithCredentials(creds, () => handleCompanyTool('bitdefender_list_companies', {}));
 
       expect(result.isError).toBe(true);
-      expect(textOf(result)).toMatch(/getCompaniesList.*companyId/s);
+      expect(textOf(result)).toMatch(/no "Companies" folder.*does not offer companies\/getCompaniesList.*companyId/s);
     });
 
-    it('a 403 points at the Companies API permission', async () => {
-      fetchMock.mockResolvedValueOnce(httpErrorResponse(403));
+    it('when the folder lookup fails (no Network API), tries getCompaniesList and reports both failures', async () => {
+      fetchMock.mockResolvedValueOnce(httpErrorResponse(403)).mockResolvedValueOnce(httpErrorResponse(403));
 
       const result = await runWithCredentials(creds, () => handleCompanyTool('bitdefender_list_companies', {}));
+
+      expect(result.isError).toBe(true);
+      expect(sent(1).url).toBe(COMPANIES_URL);
+      expect(textOf(result)).toMatch(/"Network" API.*"Companies" API/s);
+    });
+
+    it('companyId with a 403 points at the Companies API permission', async () => {
+      fetchMock.mockResolvedValueOnce(httpErrorResponse(403));
+
+      const result = await runWithCredentials(creds, () => handleCompanyTool('bitdefender_list_companies', { companyId: CHILD }));
 
       expect(result.isError).toBe(true);
       expect(textOf(result)).toMatch(/"Companies" API/);

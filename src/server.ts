@@ -6,7 +6,7 @@ import { logger } from './utils/logger.js';
 
 export function createServer(): Server {
   const server = new Server(
-    { name: 'bitdefender-mcp', version: '1.3.0' },
+    { name: 'bitdefender-mcp', version: '1.3.1' },
     { capabilities: { tools: {}, logging: {} } }
   );
 
