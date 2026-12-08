@@ -6,6 +6,10 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ## [Unreleased]
 
+### Fixed
+
+- `bitdefender_list_companies` without `companyId` failed on Control Centers without `companies/getCompaniesList` ("Method not found"). It now finds the partner's "Companies" folder (type 2) in the Network Inventory and lists the type-1 companies in it, with the same `page`/`perPage` paging and envelope. `getCompaniesList` is only tried when there is no such folder, and the error names both failures.
+
 ### Added
 
 - `BITDEFENDER_AUTH_MODE=basic|service`. `service` sends a GravityZone service API key (Accounts > Service API keys) in the `X-API-Key` header instead of HTTP Basic. The default, `basic`, is unchanged; any other value stops the server at startup. 401/403 errors now name the method and the auth mode, never the key.
