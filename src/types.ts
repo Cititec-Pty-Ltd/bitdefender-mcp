@@ -5,7 +5,8 @@
  * shape from every other static-key connector in this catalog (Cork/
  * CyberQP/Slide/UniFi all send a custom `X-Vendor-Api-Key` header that the
  * sidecar turns into `Authorization: Bearer <key>`) - see README's
- * Authentication section and client.ts's buildBasicAuthHeader().
+ * Authentication section and auth.ts's buildAuthHeaders(). A service API key
+ * (BITDEFENDER_AUTH_MODE=service) is sent as X-API-Key instead.
  *
  * `accessUrl` is the customer's Control Center Access URL (shown under
  * My Account -> Control Center API - e.g.
@@ -70,7 +71,13 @@ export class BitdefenderApiError extends Error {
  * GravityZone splits it into `quarantine/computers` and `quarantine/exchange`,
  * and this connector only calls the computers service.
  */
-export type BitdefenderApiArea = 'network' | 'policies' | 'reports' | 'incidents' | 'quarantine/computers';
+export type BitdefenderApiArea =
+  | 'companies'
+  | 'network'
+  | 'policies'
+  | 'reports'
+  | 'incidents'
+  | 'quarantine/computers';
 
 /**
  * API version segment of the endpoint URL. Most methods live under v1.0;
@@ -82,6 +89,20 @@ export type BitdefenderApiVersion = 'v1.0' | 'v1.2';
 export interface PageParams {
   page?: number;
   perPage?: number;
+}
+
+// ---------------------------------------------------------------------
+// Companies
+// ---------------------------------------------------------------------
+
+export interface GetCompaniesListParams extends PageParams {
+  /** Partner company whose child companies to list. Defaults to the key's own company. */
+  parentId?: string;
+}
+
+export interface GetCompanyDetailsParams {
+  /** Defaults to the company the API key belongs to. */
+  companyId?: string;
 }
 
 // ---------------------------------------------------------------------

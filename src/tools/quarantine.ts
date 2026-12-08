@@ -8,11 +8,16 @@ export const QUARANTINE_TOOLS: Tool[] = [
   {
     name: 'bitdefender_list_quarantine_items',
     description:
-      "List files quarantined on computers and virtual machines - threat name, file path, file SHA256, endpoint name/IP/ID, quarantine date and pending action status. This is the record of what the antimalware engine actually caught, including detections already cleaned. Scope to one machine with endpointId (from bitdefender_list_endpoints), or omit it for the whole network of the key's company. Needs an API key with the Quarantine API enabled. Read-only - never removes or restores a quarantined file (createRemove/createRestore quarantine tasks are excluded). Returns a paginated envelope: page/pagesCount/perPage/total/items.",
+      "List files quarantined on computers and virtual machines - threat name, file path, file SHA256, endpoint name/IP/ID, quarantine date and pending action status. This is the record of what the antimalware engine actually caught, including detections already cleaned. Scope to one machine with endpointId (from bitdefender_list_endpoints), or omit it for the whole network of the key's company. For a partner key, companyId (from bitdefender_list_companies) keeps only items from that child company: GravityZone has no company parameter for this method, so the filter runs on each returned page and total/pagesCount still describe the unfiltered list - page through until pagesCount. Needs an API key with the Quarantine API enabled. Read-only - never removes or restores a quarantined file (createRemove/createRestore quarantine tasks are excluded). Returns a paginated envelope: page/pagesCount/perPage/total/items.",
     inputSchema: {
       type: 'object',
       properties: {
         endpointId: { type: 'string', description: 'Only items from this endpoint (ID from bitdefender_list_endpoints). Omit for the whole network.' },
+        companyId: {
+          type: 'string',
+          description:
+            "Only items whose companyId matches (ID from bitdefender_list_companies). Filtered on each returned page, not by GravityZone; total/pagesCount are unfiltered.",
+        },
         filters: {
           type: 'object',
           description: 'Optional filters; all selected filters must match. Text filters match partially; a leading * matches as a suffix (e.g. "*invoice.exe").',
@@ -48,14 +53,26 @@ export async function handleQuarantineTool(name: string, args: Record<string, un
 
   try {
     if (name === 'bitdefender_list_quarantine_items') {
-      return textResult(
-        await getQuarantineItemsList(creds!, {
-          endpointId: args.endpointId as string | undefined,
-          filters: args.filters as QuarantineFilters | undefined,
-          page: args.page as number | undefined,
-          perPage: args.perPage as number | undefined,
-        })
+      const result = await getQuarantineItemsList(creds!, {
+        endpointId: args.endpointId as string | undefined,
+        filters: args.filters as QuarantineFilters | undefined,
+        page: args.page as number | undefined,
+        perPage: args.perPage as number | undefined,
+      });
+      const companyId = (args.companyId as string | undefined) || undefined;
+      if (!companyId || !Array.isArray(result?.items)) return textResult(result);
+      const items = result.items.filter(
+        (item) => typeof item === 'object' && item !== null && (item as { companyId?: unknown }).companyId === companyId,
       );
+      return textResult({
+        ...result,
+        items,
+        companyFilter: {
+          companyId,
+          matchedOnThisPage: items.length,
+          note: 'Filtered on this page only; total and pagesCount count every company. Page through until pagesCount.',
+        },
+      });
     }
 
     return errorResult(`Unknown tool: ${name}`);

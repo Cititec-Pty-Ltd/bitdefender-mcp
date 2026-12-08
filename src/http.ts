@@ -1,6 +1,7 @@
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './server.js';
+import { resolveAuthMode } from './auth.js';
 import { getCredentials, runWithCredentials } from './client.js';
 import { logger } from './utils/logger.js';
 import { MAX_REQUEST_BODY_BYTES } from './input-limits.js';
@@ -13,6 +14,8 @@ import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
  * if the listener emits a startup error.
  */
 export async function startHttpServer(): Promise<HttpServer> {
+  // Rejects (and the entry point exits) on a bad BITDEFENDER_AUTH_MODE.
+  const bitdefenderAuthMode = resolveAuthMode();
   const S2S_SECRET = process.env.CONDUIT_S2S_SECRET || '';
   const port = parseInt(process.env.MCP_HTTP_PORT || '8080', 10);
   const host = process.env.MCP_HTTP_HOST || '0.0.0.0';
@@ -117,7 +120,7 @@ export async function startHttpServer(): Promise<HttpServer> {
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
     httpServer.listen(port, host, () => {
-      logger.info(`HTTP streaming server listening on ${host}:${port}`);
+      logger.info(`HTTP streaming server listening on ${host}:${port}`, { authMode: bitdefenderAuthMode });
       resolve();
     });
   });
@@ -130,7 +133,7 @@ export async function startHttpServer(): Promise<HttpServer> {
 if (process.env.VITEST !== 'true') {
   if (process.env.MCP_TRANSPORT === 'http') {
     startHttpServer().catch((error) => {
-      logger.error('Fatal startup error', error);
+      logger.error('Fatal startup error', { error: (error as Error).message });
       process.exit(1);
     });
   } else {

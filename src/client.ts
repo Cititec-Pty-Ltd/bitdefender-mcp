@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { buildAuthHeaders, resolveAuthMode } from './auth.js';
 import { fetchWithRateLimitRetry, retryAfterSecondsOf } from './rate-limit.js';
 import { maxUpstreamBytes, readBoundedText } from './upstream.js';
 import { logger } from './utils/logger.js';
@@ -15,6 +16,8 @@ import type {
   BitdefenderCredentials,
   BitdefenderPagedResponse,
   GetBlocklistItemsParams,
+  GetCompaniesListParams,
+  GetCompanyDetailsParams,
   GetCustomGroupsListParams,
   GetDownloadLinksParams,
   GetEndpointsListParams,
@@ -84,16 +87,13 @@ export function getCredentials(): BitdefenderCredentials | null {
 // ---------------------------------------------------------------------
 
 const API_AREA_LABELS: Record<BitdefenderApiArea, string> = {
+  companies: 'Companies',
   network: 'Network',
   policies: 'Policies',
   reports: 'Reports',
   incidents: 'Incidents',
   'quarantine/computers': 'Quarantine',
 };
-
-function buildBasicAuthHeader(apiKey: string): string {
-  return `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
-}
 
 interface JsonRpcSuccess<T> {
   id: string;
@@ -132,6 +132,10 @@ export async function jsonRpcCall<T>(
   params: Record<string, unknown> = {},
   version: BitdefenderApiVersion = 'v1.0',
 ): Promise<T> {
+  // Throws BitdefenderConfigError for an unknown BITDEFENDER_AUTH_MODE.
+  // Startup already checks it; this stops a bad value from silently
+  // falling back to Basic.
+  const authMode = resolveAuthMode();
   const url = `${creds.accessUrl.replace(/\/+$/, '')}/${version}/jsonrpc/${area}`;
   const requestId = randomUUID();
 
@@ -144,7 +148,7 @@ export async function jsonRpcCall<T>(
   const res = await fetchWithRateLimitRetry(url, `${area}/${method}`, () => ({
     method: 'POST',
     headers: {
-      Authorization: buildBasicAuthHeader(creds.apiKey),
+      ...buildAuthHeaders(creds.apiKey, authMode),
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
@@ -156,14 +160,20 @@ export async function jsonRpcCall<T>(
   // layer (distinct HTTP status codes), separately from JSON-RPC-level
   // errors (HTTP 200 with a body `error` member) - both are handled below.
   // See README's Authentication section for the full status-code table.
+  // 401/403 messages name only the call and the auth mode, never the key.
   if (res.status === 401) {
-    throw new BitdefenderAuthError(`GravityZone rejected the API key (HTTP 401): ${area}/${method}`);
+    throw new BitdefenderAuthError(
+      `GravityZone rejected the API key (HTTP 401): ${area}/${method}, auth mode ${authMode}.` +
+        (authMode === 'basic'
+          ? ' A service API key needs BITDEFENDER_AUTH_MODE=service.'
+          : ' A personal API key needs BITDEFENDER_AUTH_MODE=basic.'),
+    );
   }
   if (res.status === 403) {
     const label = API_AREA_LABELS[area];
     throw new BitdefenderForbiddenError(
-      `GravityZone denied access to the "${label}" API for this key (HTTP 403). ` +
-        `The API key must have the ${label} API selected at generation time — see README's Authentication section.`,
+      `GravityZone denied access to the "${label}" API for this key (HTTP 403): ${method}, auth mode ${authMode}. ` +
+        `The API key must have the ${label} API selected (personal key) or allowed (service key) — see README's Authentication section.`,
     );
   }
   if (res.status === 429) {
@@ -214,6 +224,26 @@ export async function jsonRpcCall<T>(
     );
   }
   return body.result;
+}
+
+// ---------------------------------------------------------------------
+// Companies — the key's company and, for a partner key, its child companies.
+// ---------------------------------------------------------------------
+
+/** getCompaniesList — the child companies under a partner company (default: the key's own company). */
+export async function getCompaniesList(
+  creds: BitdefenderCredentials,
+  params: GetCompaniesListParams = {},
+): Promise<unknown> {
+  return jsonRpcCall(creds, 'companies', 'getCompaniesList', { ...params });
+}
+
+/** getCompanyDetails — one company's details (default: the company the API key belongs to). */
+export async function getCompanyDetails(
+  creds: BitdefenderCredentials,
+  params: GetCompanyDetailsParams = {},
+): Promise<Record<string, unknown>> {
+  return jsonRpcCall(creds, 'companies', 'getCompanyDetails', { ...params });
 }
 
 // ---------------------------------------------------------------------

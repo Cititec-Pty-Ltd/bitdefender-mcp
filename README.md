@@ -9,9 +9,16 @@ MCP server for [Bitdefender GravityZone](https://www.bitdefender.com/business/)'
 
 ## Authentication
 
-GravityZone authenticates with **HTTP Basic Authentication** (RFC 2617): the API key is sent as the **username**, with an **empty password** - `Authorization: Basic base64(apiKey + ":")`. This is also a new shape for this catalog - every other static-key connector here (Cork, CyberQP, Slide, UniFi) sends a custom `X-Vendor-Api-Key` header that the sidecar turns into a Bearer token; GravityZone has no bearer-token concept at all.
+GravityZone takes two kinds of API key. Choose which one with `BITDEFENDER_AUTH_MODE`:
 
-API keys are generated in Control Center under **My Account -> API keys**, and each key is scoped, **at generation time**, to a checklist of API *areas* (Network, Policies, Reports, Incidents, Companies, Licensing, Accounts, Packages, Integrations, Push, Quarantine). This connector's key needs the **Network**, **Policies**, **Reports**, **Incidents**, and **Quarantine** areas selected - the other six are never called and do not need to be enabled. If the current key was generated without Quarantine, the quarantine tool returns HTTP 403 until a key with it is in place. `bitdefender_list_incidents` / `bitdefender_get_incident` also need a GravityZone license that includes incidents (EDR/XDR) - without one they return a JSON-RPC error.
+| `BITDEFENDER_AUTH_MODE` | Key | Where it comes from | Sent as |
+|---|---|---|---|
+| `basic` (default) | Personal API key | Control Center **My Account > API keys** | **HTTP Basic** (RFC 2617): the key is the username, the password is empty - `Authorization: Basic base64(apiKey + ":")` |
+| `service` | Service API key | **Accounts > Service API keys** in the GravityZone main menu | The `X-API-Key: <key>` header, with no `Authorization` header |
+
+Both modes call the same JSON-RPC endpoints under `BITDEFENDER_ACCESS_URL` (for example `/v1.0/jsonrpc/network`). Leaving the variable unset keeps the old behaviour (`basic`). Any other value stops the server at startup with an error naming the bad value. The key never appears in logs or error messages: a 401 or 403 names only the method and the auth mode. A 401 usually means the mode doesn't match the key type. Service API keys are not tied to a user, must have an expiry (at most one year), and are shown only once when created; seeing the page needs the **Manage Service API Keys** permission.
+
+Each key is scoped to a list of API *areas* (Network, Policies, Reports, Incidents, Companies, Licensing, Accounts, Packages, Integrations, Push, Quarantine): ticked when a personal key is generated, or chosen as the service key's permissions. This connector's key needs the **Network**, **Policies**, **Reports**, **Incidents**, and **Quarantine** areas, plus **Companies** for `bitdefender_list_companies`. The other five are never called and do not need to be enabled. A key without an area gets HTTP 403 from that area's tools only; for example, without Companies, `bitdefender_list_companies` fails but endpoints under a child company can still be listed by passing its ID (when you already know it). `bitdefender_list_incidents` / `bitdefender_get_incident` also need a GravityZone license that includes incidents (EDR/XDR) - without one they return a JSON-RPC error.
 
 This connector also needs the account's **Control Center Access URL** (shown on that same My Account page, under **Control Center API**) - GravityZone Cloud, its EU region, and any self-hosted/on-premise Control Center each have a different API host, so unlike most vendors in this catalog there is no single fixed base URL to hardcode.
 
@@ -37,8 +44,9 @@ Rate limit: **10 requests/second per API key**; GravityZone returns `429` (JSON-
 
 | Env var | Description |
 |---|---|
-| `BITDEFENDER_API_KEY` | API key generated in Control Center, with the Network/Policies/Reports/Incidents/Quarantine areas selected. |
+| `BITDEFENDER_API_KEY` | Personal or service API key, with the Network/Policies/Reports/Incidents/Quarantine areas (and Companies, for `bitdefender_list_companies`). |
 | `BITDEFENDER_ACCESS_URL` | The account's Control Center Access URL (e.g. `https://cloud.gravityzone.bitdefender.com`). |
+| `BITDEFENDER_AUTH_MODE` | `basic` (default: personal key, HTTP Basic) or `service` (service key from Accounts > Service API keys, sent as `X-API-Key`). Any other value stops the server at startup. Not to be confused with `AUTH_MODE` below. |
 | `MCP_TRANSPORT` | `stdio` (default) or `http`. |
 | `AUTH_MODE` | `env` (default, reads the two vars above) or `gateway` (credentials arrive per-request via the `X-Bitdefender-Api-Key` / `X-Bitdefender-Access-Url` headers, injected by the Conduit gateway). |
 | `CONDUIT_S2S_SECRET` | When set, the HTTP transport requires a valid `X-Gateway-S2S` header (Conduit sidecar auth) on every `/mcp` request. |
@@ -54,6 +62,13 @@ Rate limit: **10 requests/second per API key**; GravityZone returns `429` (JSON-
 These limits address CVE-2026-111768 / GHSA-46jr-4wx8-v453 (memory exhaustion during validation) and GHSA-f897-62hf-6gxq (no request body / batch cap).
 
 ## Tools
+
+### Companies - partner keys
+- `bitdefender_list_companies` - without `companyId`, calls `getCompaniesList` on `<accessUrl>/v1.0/jsonrpc/companies` and lists the child companies under `parentId` (default: the key's own company). With `companyId`, calls `getCompanyDetails` and returns that one company (name, type 0 = partner / 1 = customer, suspended flag, and so on). Needs the **Companies** area. `getCompaniesList` is not on Bitdefender's public method pages (only `getCompanyDetails` and `updateCompanyDetails` are), so if a Control Center answers "Method not found" the tool says so and points to `companyId`.
+
+When the key belongs to a partner company, its child companies' endpoints are reached by company ID:
+- `bitdefender_list_endpoints` and `bitdefender_list_network_inventory` take `companyId` (or the same ID as `parentId`; GravityZone's `parentId` accepts a group or a company ID). Giving both with different values is an error.
+- `bitdefender_list_quarantine_items` takes `companyId`, but `getQuarantineItemsList` has no company parameter, so the server keeps only the items whose `companyId` matches on each returned page. `total` and `pagesCount` still count every company; a `companyFilter` block in the response says so.
 
 ### Network - endpoint/network inventory
 - `bitdefender_list_endpoints` - list managed/unmanaged endpoints (name, FQDN, IP, MACs, group, agent flags), optionally scoped and filtered.
@@ -80,7 +95,10 @@ These limits address CVE-2026-111768 / GHSA-46jr-4wx8-v453 (memory exhaustion du
 
 ## Scope
 
-**This is a deliberately narrow, read-only surface: exactly 13 of GravityZone's `getXxx`/`listXxx` methods across the Network, Policies, Incidents, Quarantine, and Reports APIs.** Every tool is classified `isAdmin: true` in the Conduit gateway - GravityZone is an endpoint-protection product, so every read this connector exposes (endpoint IP/MAC/hostname inventory, security policy settings, malware-hash blocklist entries, security posture reports) is security/PII-adjacent by construction. No mutating (`create`/`update`/`delete`/`move`/`set`/`add`/`remove`) method is implemented, by design, not by oversight:
+**This is a deliberately narrow, read-only surface: exactly 15 of GravityZone's `getXxx`/`listXxx` methods across the Companies, Network, Policies, Incidents, Quarantine, and Reports APIs.** Every tool is classified `isAdmin: true` in the Conduit gateway - GravityZone is an endpoint-protection product, so every read this connector exposes (endpoint IP/MAC/hostname inventory, security policy settings, malware-hash blocklist entries, security posture reports) is security/PII-adjacent by construction. No mutating (`create`/`update`/`delete`/`move`/`set`/`add`/`remove`) method is implemented, by design, not by oversight:
+
+**Hard-excluded (Companies API) - never implemented:**
+- `updateCompanyDetails`, and any company create/suspend/activate/delete method - company mutation. `bitdefender_list_companies` (read) stays; these do not.
 
 **Hard-excluded (Network API) - never implemented:**
 - `createCustomGroup`, `deleteCustomGroup`, `moveCustomGroup` - group provisioning/mutation.
@@ -101,7 +119,7 @@ These limits address CVE-2026-111768 / GHSA-46jr-4wx8-v453 (memory exhaustion du
 - `createReport` - creates a new scheduled/instant report definition.
 - `deleteReport` - deletes a report definition.
 
-**Out of scope entirely (not requested, not implemented):** the Companies, Licensing, Accounts, Packages, Integrations, and Push APIs. Push (`setPushEventSettings`) would stream events to a receiver, but configuring it is itself a write, so detections are read here by pulling incidents and quarantine instead.
+**Out of scope entirely (not requested, not implemented):** the Licensing, Accounts, Packages, Integrations, and Push APIs. Push (`setPushEventSettings`) would stream events to a receiver, but configuring it is itself a write, so detections are read here by pulling incidents and quarantine instead.
 
 They can be added as a follow-up if there's demand, after a deliberate scope decision - not by default.
 
@@ -109,7 +127,7 @@ They can be added as a follow-up if there's demand, after a deliberate scope dec
 
 **Two-tier confidence split**, per this catalog's convention for a claim about what a credential can and cannot reach:
 
-- **STRUCTURALLY VERIFIED** - this connector's own code never calls a mutating JSON-RPC method: confirmed against `client.ts`/`tools/*.ts`, only the 13 documented `getXxx`/`listXxx` methods listed under [Tools](#tools) are ever sent, no passthrough/arbitrary-method call exists anywhere in `src/`. This connector is read-only **by construction**.
+- **STRUCTURALLY VERIFIED** - this connector's own code never calls a mutating JSON-RPC method: confirmed against `client.ts`/`tools/*.ts`, only the 15 `getXxx`/`listXxx` methods listed under [Tools](#tools) are ever sent, no passthrough/arbitrary-method call exists anywhere in `src/`. This connector is read-only **by construction**.
 - **VENDOR-DOCUMENTED, AND THE FINDING RUNS THE OTHER WAY** - GravityZone's own API-key generation UI (Control Center -> My Account -> API keys) only gates access **per API area** (Network/Policies/Reports/Incidents/...), confirmed against Bitdefender's official API Guide (Getting Started section 1.3, "API Keys": *"Each API key allows the application to call methods exposed by one or several APIs. The allowed APIs are selected at the time the API key is generated"*). There is **no documented per-method or read/write permission flag**. A key with the Network area enabled can call `getEndpointsList` (read) **and** `moveEndpoints`/`deleteEndpoint`/`createScanTask` (write) - the same area, the same permission checkbox, no finer-grained scoping exists on Bitdefender's side. **This connector's read-only posture is enforced entirely by its own code, not by any narrower credential scope GravityZone itself offers** - the same posture this catalog's other security-product connectors (Cork, CyberQP, Cisco Duo) already document for their own admin-tier classification, stated once here for the credential-scope question specifically.
 
 ## Development

@@ -1,4 +1,5 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { COMPANY_TOOLS, handleCompanyTool, isCompanyTool } from './companies.js';
 import { NETWORK_TOOLS, handleNetworkTool, isNetworkTool } from './network.js';
 import { POLICY_TOOLS, handlePolicyTool, isPolicyTool } from './policies.js';
 import { INCIDENT_TOOLS, handleIncidentTool, isIncidentTool } from './incidents.js';
@@ -7,6 +8,7 @@ import { REPORT_TOOLS, handleReportTool, isReportTool } from './reports.js';
 import type { CallToolResult } from './types.js';
 
 export const ALL_TOOLS: Tool[] = [
+  ...COMPANY_TOOLS,
   ...NETWORK_TOOLS,
   ...POLICY_TOOLS,
   ...INCIDENT_TOOLS,
@@ -15,6 +17,7 @@ export const ALL_TOOLS: Tool[] = [
 ];
 
 export async function dispatchToolCall(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+  if (isCompanyTool(name)) return handleCompanyTool(name, args);
   if (isNetworkTool(name)) return handleNetworkTool(name, args);
   if (isPolicyTool(name)) return handlePolicyTool(name, args);
   if (isIncidentTool(name)) return handleIncidentTool(name, args);
