@@ -7,15 +7,95 @@ import { MAX_REQUEST_BODY_BYTES } from './input-limits.js';
 import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
 
 /**
+ * Fail closed on the gateway's service-to-service secret.
+ *
+ * An empty CONDUIT_S2S_SECRET used to skip the X-Gateway-S2S check while
+ * still binding 0.0.0.0. Startup now refuses unless the secret is set and is
+ * not a known placeholder. MCP_ALLOW_INSECURE_DEV=1 is the only bypass for an
+ * empty secret: it logs a warning, does not enforce S2S, and binds 127.0.0.1
+ * even when MCP_HTTP_HOST is a wider address. A known placeholder is never
+ * accepted, including when that flag is set. The secret is never logged.
+ */
+const KNOWN_PLACEHOLDER_SECRETS = new Set([
+  'replace-with-a-real-secret',
+  'your-s2s-secret',
+  'your-secret',
+  'changeme',
+  'change-me',
+  'placeholder',
+  'secret',
+  'example',
+  'replace-me',
+  's2s-secret',
+]);
+
+const LOOPBACK_HOST = '127.0.0.1';
+
+export const MISSING_S2S_SECRET_ERROR =
+  'Refusing to start HTTP transport: CONDUIT_S2S_SECRET is empty. ' +
+  'Set CONDUIT_S2S_SECRET to the gateway-provisioned secret (openssl rand -hex 32), ' +
+  'or set MCP_ALLOW_INSECURE_DEV=1 for local development only.';
+
+export const PLACEHOLDER_S2S_SECRET_ERROR =
+  'Refusing to start HTTP transport: CONDUIT_S2S_SECRET is a known placeholder. ' +
+  'Generate a secret with `openssl rand -hex 32` and set CONDUIT_S2S_SECRET to that value.';
+
+const INSECURE_DEV_WARNING =
+  'SECURITY WARNING: CONDUIT_S2S_SECRET is empty and MCP_ALLOW_INSECURE_DEV=1. ' +
+  'HTTP /mcp is starting with service-to-service authentication DISABLED, bound to 127.0.0.1 only. ' +
+  'Local development only; do not expose this port.';
+
+/** 127.0.0.1, the rest of 127.0.0.0/8, localhost, and ::1. */
+function isLoopbackBindHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase().replace(/^\[(.+)\]$/, '$1');
+  if (normalized === 'localhost' || normalized === '::1') return true;
+  const bare = normalized.startsWith('::ffff:') ? normalized.slice('::ffff:'.length) : normalized;
+  const parts = bare.split('.');
+  if (parts.length !== 4) return false;
+  if (parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return false;
+  return parts[0] === '127';
+}
+
+/** Returns the secret, or '' only under MCP_ALLOW_INSECURE_DEV=1. Throws otherwise. */
+export function resolveS2sSecret(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = (env.CONDUIT_S2S_SECRET ?? '').trim();
+  if (raw && KNOWN_PLACEHOLDER_SECRETS.has(raw.toLowerCase())) {
+    throw new Error(PLACEHOLDER_S2S_SECRET_ERROR);
+  }
+  if (raw) return raw;
+  if (env.MCP_ALLOW_INSECURE_DEV === '1') return '';
+  throw new Error(MISSING_S2S_SECRET_ERROR);
+}
+
+/** No real secret: force 127.0.0.1. A real secret honours MCP_HTTP_HOST (default 0.0.0.0). */
+export function resolveBindHost(s2sSecret: string, env: NodeJS.ProcessEnv = process.env): string {
+  const configured = (env.MCP_HTTP_HOST ?? '').trim();
+  if (s2sSecret) return configured || '0.0.0.0';
+  if (configured && !isLoopbackBindHost(configured)) {
+    logger.error(
+      `WARNING: MCP_HTTP_HOST=${configured} is not a loopback address. ` +
+        'MCP_ALLOW_INSECURE_DEV=1 without CONDUIT_S2S_SECRET cannot listen there. ' +
+        `Binding ${LOOPBACK_HOST} only.`
+    );
+  }
+  return LOOPBACK_HOST;
+}
+
+/**
  * Binds the HTTP listener to MCP_HTTP_HOST:MCP_HTTP_PORT.
  *
  * @returns Resolves with the running HTTP server once it is listening; rejects
  * if the listener emits a startup error.
  */
 export async function startHttpServer(): Promise<HttpServer> {
-  const S2S_SECRET = process.env.CONDUIT_S2S_SECRET || '';
+  // Rejects (and the entry point exits) when CONDUIT_S2S_SECRET is missing or a placeholder.
+  const S2S_SECRET = resolveS2sSecret();
   const port = parseInt(process.env.MCP_HTTP_PORT || '8080', 10);
-  const host = process.env.MCP_HTTP_HOST || '0.0.0.0';
+  const host = resolveBindHost(S2S_SECRET);
+  if (!S2S_SECRET) {
+    // error level so LOG_LEVEL=warn|error cannot hide the bypass.
+    logger.error(INSECURE_DEV_WARNING);
+  }
   const isGatewayMode = process.env.AUTH_MODE === 'gateway';
 
   const httpServer = createHttpServer(async (req, res) => {
@@ -57,6 +137,7 @@ export async function startHttpServer(): Promise<HttpServer> {
       return;
     }
 
+    // S2S_SECRET is empty only under MCP_ALLOW_INSECURE_DEV=1 on loopback.
     if (S2S_SECRET && !verifyS2sHeader(req.headers[S2S_HEADER] as string | undefined, S2S_SECRET)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(

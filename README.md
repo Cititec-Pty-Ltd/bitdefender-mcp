@@ -38,7 +38,8 @@ Rate limit: **10 requests/second per API key**; GravityZone returns `429` above 
 | `BITDEFENDER_ACCESS_URL` | The account's Control Center Access URL (e.g. `https://cloud.gravityzone.bitdefender.com`). |
 | `MCP_TRANSPORT` | `stdio` (default) or `http`. |
 | `AUTH_MODE` | `env` (default, reads the two vars above) or `gateway` (credentials arrive per-request via the `X-Bitdefender-Api-Key` / `X-Bitdefender-Access-Url` headers, injected by the Conduit gateway). |
-| `CONDUIT_S2S_SECRET` | When set, the HTTP transport requires a valid `X-Gateway-S2S` header (Conduit sidecar auth) on every `/mcp` request. |
+| `CONDUIT_S2S_SECRET` | Required for `MCP_TRANSPORT=http`. Every `/mcp` request must carry a valid `X-Gateway-S2S` header (Conduit sidecar auth). The HTTP transport refuses to start when it is empty or a known placeholder. |
+| `MCP_ALLOW_INSECURE_DEV` | `1` lets the HTTP transport start with an empty `CONDUIT_S2S_SECRET` for local development only: S2S is not checked and the listener binds 127.0.0.1 whatever `MCP_HTTP_HOST` says. |
 | `LOG_LEVEL` | `debug` \| `info` (default) \| `warn` \| `error`. |
 
 ### Request limits
