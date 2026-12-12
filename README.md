@@ -72,7 +72,7 @@ These limits address CVE-2026-111768 / GHSA-46jr-4wx8-v453 (memory exhaustion du
 
 When the key belongs to a partner company, its child companies' endpoints are reached by company ID:
 - `bitdefender_list_endpoints` and `bitdefender_list_network_inventory` take `companyId` (or the same ID as `parentId`; GravityZone's `parentId` accepts a group or a company ID). Giving both with different values is an error.
-- `bitdefender_list_quarantine_items` takes `companyId`, but `getQuarantineItemsList` has no company parameter, so the server keeps only the items whose `companyId` matches on each returned page. `total` and `pagesCount` still count every company; a `companyFilter` block in the response says so.
+- `bitdefender_list_quarantine_items` takes `companyId` and sends it to `getQuarantineItemsList`, so GravityZone returns that company's quarantine and `total`/`pagesCount` describe that company. Without it, GravityZone uses the API key's own company.
 
 ### Network - endpoint/network inventory
 - `bitdefender_list_endpoints` - list managed/unmanaged endpoints (name, FQDN, IP, MACs, group, agent flags), optionally scoped and filtered.
