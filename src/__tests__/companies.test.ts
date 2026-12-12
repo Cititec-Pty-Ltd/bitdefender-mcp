@@ -215,31 +215,29 @@ describe('partner companies', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('bitdefender_list_quarantine_items keeps only items from companyId and labels the filter', async () => {
-      fetchMock.mockResolvedValueOnce(
-        jsonRpcSuccessResponse({
-          page: 1,
-          pagesCount: 3,
-          perPage: 3,
-          total: 9,
-          items: [
-            { id: 'q1', companyId: CHILD },
-            { id: 'q2', companyId: 'other' },
-            { id: 'q3', companyId: CHILD },
-          ],
-        }),
-      );
+    it('bitdefender_list_quarantine_items sends companyId to GravityZone and does not filter locally', async () => {
+      const page = {
+        page: 1,
+        pagesCount: 3,
+        perPage: 3,
+        total: 9,
+        items: [
+          { id: 'q1', companyId: CHILD },
+          { id: 'q2', companyId: 'other' },
+          { id: 'q3' },
+        ],
+      };
+      fetchMock.mockResolvedValueOnce(jsonRpcSuccessResponse(page));
 
       const result = await runWithCredentials(creds, () =>
         handleQuarantineTool('bitdefender_list_quarantine_items', { companyId: CHILD }),
       );
 
-      // GravityZone has no company parameter for this method: nothing extra is sent.
-      expect(sent().body.params).not.toHaveProperty('companyId');
+      // getQuarantineItemsList takes companyId; GravityZone does the scoping.
+      expect(sent().body.params.companyId).toBe(CHILD);
       const out = JSON.parse(textOf(result));
-      expect(out.items.map((i: { id: string }) => i.id)).toEqual(['q1', 'q3']);
-      expect(out.total).toBe(9);
-      expect(out.companyFilter).toMatchObject({ companyId: CHILD, matchedOnThisPage: 2 });
+      expect(out).toEqual(page);
+      expect(out).not.toHaveProperty('companyFilter');
     });
 
     it('bitdefender_list_quarantine_items is unchanged without companyId', async () => {

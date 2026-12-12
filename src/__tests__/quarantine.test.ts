@@ -54,6 +54,42 @@ describe('handleQuarantineTool', () => {
     expect(JSON.parse(textOf(result)).items[0].threatName).toBe('Trojan.Generic.123');
   });
 
+  it('sends companyId to GravityZone and returns the page without filtering it locally', async () => {
+    const envelope = {
+      page: 1,
+      pagesCount: 3,
+      perPage: 2,
+      total: 5,
+      items: [
+        { id: 'q1', companyId: 'child-1', endpointId: 'ep-1', threatName: 'Trojan.A' },
+        { id: 'q2', endpointId: 'ep-2', threatName: 'Trojan.B' },
+      ],
+    };
+    fetchMock.mockResolvedValueOnce(jsonRpcSuccessResponse(envelope));
+
+    const result = await runWithCredentials(creds, () =>
+      handleQuarantineTool('bitdefender_list_quarantine_items', { companyId: 'child-1', page: 1, perPage: 2 })
+    );
+
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string);
+    expect(body.params.companyId).toBe('child-1');
+    expect(body.params.page).toBe(1);
+    expect(body.params.perPage).toBe(2);
+    expect(JSON.parse(textOf(result))).toEqual(envelope);
+  });
+
+  it('omits companyId from the request when none (or an empty string) is given', async () => {
+    fetchMock.mockImplementation(async () => jsonRpcSuccessResponse({ page: 1, pagesCount: 0, perPage: 30, total: 0, items: [] }));
+
+    await runWithCredentials(creds, () => handleQuarantineTool('bitdefender_list_quarantine_items', {}));
+    await runWithCredentials(creds, () => handleQuarantineTool('bitdefender_list_quarantine_items', { companyId: '' }));
+
+    for (const call of fetchMock.mock.calls) {
+      const body = JSON.parse((call as [string, RequestInit])[1].body as string);
+      expect(body.params).not.toHaveProperty('companyId');
+    }
+  });
+
   it('returns a credential error without calling fetch when no credentials are configured', async () => {
     vi.stubEnv('BITDEFENDER_API_KEY', '');
     vi.stubEnv('BITDEFENDER_ACCESS_URL', '');

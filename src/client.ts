@@ -348,8 +348,9 @@ export async function getIncident(
 
 /**
  * getQuarantineItemsList — files quarantined on computers and VMs (threat
- * name, file path/SHA256, endpoint, date). Omitting endpointId returns the
- * whole network for the key's company.
+ * name, file path/SHA256, endpoint, date). companyId selects the company
+ * (default: the key's own company); omitting endpointId returns that
+ * company's whole network.
  */
 export async function getQuarantineItemsList(
   creds: BitdefenderCredentials,

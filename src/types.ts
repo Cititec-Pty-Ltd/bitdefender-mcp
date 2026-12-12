@@ -241,6 +241,8 @@ export interface QuarantineFilters {
 }
 
 export interface GetQuarantineItemsListParams extends PageParams {
+  /** Company whose quarantine is listed. GravityZone defaults to the API key's own company. */
+  companyId?: string;
   endpointId?: string;
   filters?: QuarantineFilters;
 }
