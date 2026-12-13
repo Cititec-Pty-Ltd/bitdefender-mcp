@@ -25,3 +25,4 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 - Upstream responses are now capped and streamed through `readBoundedText`. Responses above the limit fail with `BitdefenderApiError`. Invalid JSON now raises `BitdefenderApiError`.
 - HTTP 403 messages now use Control Center area names (for example "Incidents" and "Quarantine").
 - `BitdefenderApiArea` now includes `quarantine/computers`. `BitdefenderApiVersion` is added. Incident and quarantine types are exported.
+- The minimum supported Node.js version is now 22 (`engines.node` is `>=22.0.0`, was `>=20.0.0`; Node 20 is end of life). The Docker image now builds and runs on `node:26-alpine` (was `node:20-alpine`), and CI tests on Node 22.x and 26.x.
