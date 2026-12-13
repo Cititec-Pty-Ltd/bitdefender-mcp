@@ -25,3 +25,4 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 - Upstream responses are now capped and streamed through `readBoundedText`. Responses above the limit fail with `BitdefenderApiError`. Invalid JSON now raises `BitdefenderApiError`.
 - HTTP 403 messages now use Control Center area names (for example "Incidents" and "Quarantine").
 - `BitdefenderApiArea` now includes `quarantine/computers`. `BitdefenderApiVersion` is added. Incident and quarantine types are exported.
+- Every tool now carries read-only annotations by default (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true`), exported as `READ_ONLY_ANNOTATIONS` from `src/tools/index.ts`. A tool that sets its own `annotations` keeps them, so any future tool that changes data must declare its own.
