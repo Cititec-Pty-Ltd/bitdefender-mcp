@@ -6,6 +6,14 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ## [Unreleased]
 
+### Changed
+
+- Raise `engines.node` from `>=20.0.0` to `^20.19.0 || >=22.12.0` to match Vite 7.3.8 (drops declared support for Node 20.0–20.18).
+
+### Security
+
+- Bump vite to 7.3.8 (via vitest ^3.2.7) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
+
 ### Fixed
 
 - **The HTTP transport no longer exits on a malformed request (WYREAI-741).** The request
@@ -13,6 +21,16 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
   (or a target such as `//`) threw inside the request listener before authentication. The
   target is now parsed against a fixed base, so `Host` is no longer consulted, and a target
   that still cannot be parsed gets a `400` JSON response while the server keeps running.
+
+- **Rate-limited requests are retried once and say how long to wait.** A rate-limited call
+  (HTTP 429 with JSON-RPC error `-32003`, or a 503 with `Retry-After`) is retried once when
+  GravityZone sends a `Retry-After` of at most 10 s, after waiting that long; each attempt gets
+  its own timeout. With no `Retry-After`, or a longer one, the error is returned at once (no
+  invented backoff). The error says `Try again in N s.` (1 s when GravityZone sends no
+  `Retry-After`), and `BitdefenderRateLimitError.retryAfterSeconds` holds the same N. A
+  `-32003` inside a 2xx envelope is also reported as a rate limit, and a final 503 that carries
+  `Retry-After` keeps the wait in its error, as `Try again in N s.` and as
+  `BitdefenderApiError.retryAfterSeconds`.
 
 ### Added
 
@@ -25,4 +43,5 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 - Upstream responses are now capped and streamed through `readBoundedText`. Responses above the limit fail with `BitdefenderApiError`. Invalid JSON now raises `BitdefenderApiError`.
 - HTTP 403 messages now use Control Center area names (for example "Incidents" and "Quarantine").
 - `BitdefenderApiArea` now includes `quarantine/computers`. `BitdefenderApiVersion` is added. Incident and quarantine types are exported.
-- The minimum supported Node.js version is now 22 (`engines.node` is `>=22.0.0`, was `>=20.0.0`; Node 20 is end of life). The Docker image now builds and runs on `node:26-alpine` (was `node:20-alpine`), and CI tests on Node 22.x and 26.x.
+- Release images are now signed with cosign keyless signing (Sigstore, GitHub OIDC), by digest. The release workflow pin moves to `WYRE-AI/reusable-workflows@4c8ca03`, and the caller grants `actions: read` where it was missing. See "Verifying the image" in the README.
+- The minimum supported Node.js version is now 22.12 (`engines.node` is `>=22.12.0`, was `^20.19.0 || >=22.12.0`; Node 20 is end of life). The Docker image now builds and runs on `node:26-alpine` (was `node:20-alpine`), and CI tests on Node 22.x and 26.x.

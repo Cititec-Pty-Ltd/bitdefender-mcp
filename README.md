@@ -28,7 +28,7 @@ A successful call returns `{ "id", "jsonrpc", "result": ... }`. A failed call ca
 - **HTTP-layer failure** - `401` (bad/missing key), `403` (the key doesn't have this API area enabled - see above), `405` (non-POST), or `429` (rate limit).
 - **JSON-RPC-layer failure** - HTTP `200` with a body `error` member (`{code, message, data.details}`, e.g. `-32602 Invalid params`).
 
-Rate limit: **10 requests/second per API key**; GravityZone returns `429` above that.
+Rate limit: **10 requests/second per API key**; GravityZone returns `429` (JSON-RPC error `-32003`) above that. A rate-limited call is retried once when GravityZone sends a `Retry-After` of at most 10 s; with no `Retry-After`, or a longer one, it fails at once. The tool error says `HTTP 429` and `Try again in N s.`, and `BitdefenderRateLimitError.retryAfterSeconds` is the same N (at least 1; 1 s when GravityZone sends no `Retry-After`).
 
 ## Configuration
 
@@ -124,3 +124,31 @@ npm run lint   # tsc --noEmit
 docker build -t bitdefender-mcp .
 docker run -p 8080:8080 -e BITDEFENDER_API_KEY=... -e BITDEFENDER_ACCESS_URL=... bitdefender-mcp
 ```
+
+## Verifying the image
+
+Release images on `ghcr.io/wyre-ai/bitdefender-mcp` are signed with
+[cosign](https://docs.sigstore.dev/cosign/overview/) keyless signing (Sigstore,
+GitHub OIDC) by the shared
+[release workflow](https://github.com/WYRE-AI/reusable-workflows#verifying-the-image).
+Releases published before signing was turned on are not signed.
+
+**cosign v3 or later is required.** Images are signed with cosign v3, which uses
+the new Sigstore bundle format; cosign v2 does not find the signature.
+
+Resolve the tag to a digest, then verify the digest:
+
+```bash
+IMAGE=ghcr.io/wyre-ai/bitdefender-mcp
+DIGEST=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest.Digest}}' | tr -d '"')
+
+cosign verify "$IMAGE@$DIGEST" \
+  --certificate-identity-regexp '^https://github\.com/WYRE-AI/reusable-workflows/\.github/workflows/mcp-server-release\.yml@.+$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-repository WYRE-AI/bitdefender-mcp \
+  --certificate-github-workflow-ref refs/heads/main \
+  --certificate-github-workflow-trigger push
+```
+
+Deploy by the `@sha256:...` digest, not a tag. Each release's workflow summary
+prints the digest and this command with the values filled in.
