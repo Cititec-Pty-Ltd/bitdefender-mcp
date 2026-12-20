@@ -1,8 +1,8 @@
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './server.js';
-import { resolveAuthMode } from './auth.js';
-import { getCredentials, runWithCredentials } from './client.js';
+import { GATEWAY_ACCESS_URL_HEADER, GATEWAY_API_KEY_HEADER, isGatewayMode as readGatewayMode, resolveAuthMode } from './auth.js';
+import { runWithCredentials } from './client.js';
 import { logger } from './utils/logger.js';
 import { MAX_REQUEST_BODY_BYTES } from './input-limits.js';
 import { verifyS2sHeader, S2S_HEADER } from './s2s-verify.js';
@@ -32,6 +32,20 @@ const KNOWN_PLACEHOLDER_SECRETS = new Set([
 ]);
 
 const LOOPBACK_HOST = '127.0.0.1';
+
+/** Body of the 401 a gateway-mode request gets when it does not carry both credential headers. */
+export const MISSING_GATEWAY_CREDENTIALS = {
+  error: 'Missing credentials',
+  message: 'Gateway mode requires the X-Bitdefender-Api-Key and X-Bitdefender-Access-Url headers',
+  required: ['X-Bitdefender-Api-Key', 'X-Bitdefender-Access-Url'],
+};
+
+/** One non-blank header value, trimmed; undefined when absent, blank or repeated. */
+function credentialHeader(value: string | string[] | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
 
 export const MISSING_S2S_SECRET_ERROR =
   'Refusing to start HTTP transport: CONDUIT_S2S_SECRET is empty. ' +
@@ -100,7 +114,7 @@ export async function startHttpServer(): Promise<HttpServer> {
     // error level so LOG_LEVEL=warn|error cannot hide the bypass.
     logger.error(INSECURE_DEV_WARNING);
   }
-  const isGatewayMode = process.env.AUTH_MODE === 'gateway';
+  const isGatewayMode = readGatewayMode();
 
   const httpServer = createHttpServer(async (req, res) => {
     // Only the path is used, so parse against a fixed base rather than the
@@ -116,19 +130,15 @@ export async function startHttpServer(): Promise<HttpServer> {
     }
 
     if (url.pathname === '/health') {
-      // /health is container LIVENESS, not credential-readiness. In gateway
-      // mode, credentials arrive per-request via X-Bitdefender-Api-Key /
-      // X-Bitdefender-Access-Url, not at startup - checking getCredentials()
-      // here would 503 the container permanently regardless of whether any
-      // customer has connected yet.
-      const creds = getCredentials();
+      // /health is container LIVENESS, not credential-readiness, and it is
+      // unauthenticated: it does not read credentials and does not say
+      // whether any are configured.
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
           status: 'ok',
           transport: 'http',
           mode: isGatewayMode ? 'gateway' : 'standalone',
-          credentials: { configured: !!creds },
           timestamp: new Date().toISOString(),
         })
       );
@@ -152,7 +162,18 @@ export async function startHttpServer(): Promise<HttpServer> {
       return;
     }
 
-    // Body cap runs only after S2S passes so unauthenticated callers still get 401.
+    // Gateway mode: every request must bring both credential headers. One
+    // without them is refused here and never falls back to BITDEFENDER_* in
+    // the process environment, which is not request-scoped.
+    const apiKey = isGatewayMode ? credentialHeader(req.headers[GATEWAY_API_KEY_HEADER]) : undefined;
+    const accessUrl = isGatewayMode ? credentialHeader(req.headers[GATEWAY_ACCESS_URL_HEADER]) : undefined;
+    if (isGatewayMode && (!apiKey || !accessUrl)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(MISSING_GATEWAY_CREDENTIALS));
+      return;
+    }
+
+    // Body cap runs only after S2S (and, in gateway mode, the credential check) passes so unauthenticated callers still get 401.
     const contentLength = Number(req.headers['content-length']);
     if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
       res.writeHead(413, { 'Content-Type': 'application/json' });
@@ -166,8 +187,6 @@ export async function startHttpServer(): Promise<HttpServer> {
       return;
     }
 
-    const apiKey = isGatewayMode ? (req.headers['x-bitdefender-api-key'] as string | undefined) : undefined;
-    const accessUrl = isGatewayMode ? (req.headers['x-bitdefender-access-url'] as string | undefined) : undefined;
 
     const handle = async () => {
       // SECURITY-CRITICAL invariant: this transport MUST stay stateless
@@ -192,9 +211,10 @@ export async function startHttpServer(): Promise<HttpServer> {
       await transport.handleRequest(req, res);
     };
 
-    if (apiKey && accessUrl) {
+    if (isGatewayMode && apiKey && accessUrl) {
       await runWithCredentials({ apiKey, accessUrl }, handle);
     } else {
+      // Env mode: tools read BITDEFENDER_API_KEY / BITDEFENDER_ACCESS_URL.
       await handle();
     }
   });
