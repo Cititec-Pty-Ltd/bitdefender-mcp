@@ -31,6 +31,22 @@ export function resolveAuthMode(env: NodeJS.ProcessEnv = process.env): Bitdefend
   );
 }
 
+/**
+ * AUTH_MODE=gateway: credentials arrive with each HTTP request, in the
+ * X-Bitdefender-Api-Key and X-Bitdefender-Access-Url headers. In that mode
+ * BITDEFENDER_API_KEY / BITDEFENDER_ACCESS_URL in the process environment are
+ * never used: they are not request-scoped, so a request without its own
+ * headers must not run as whoever configured the process. Any other value
+ * (or none) is env mode. Not to be confused with BITDEFENDER_AUTH_MODE above.
+ */
+export function isGatewayMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AUTH_MODE === 'gateway';
+}
+
+/** Request headers that carry the per-request credentials in gateway mode. Node lowercases incoming header names. */
+export const GATEWAY_API_KEY_HEADER = 'x-bitdefender-api-key';
+export const GATEWAY_ACCESS_URL_HEADER = 'x-bitdefender-access-url';
+
 /** The auth headers for one request. The only place the key is put into a header. */
 export function buildAuthHeaders(apiKey: string, mode: BitdefenderAuthMode): Record<string, string> {
   if (mode === 'service') return { 'X-API-Key': apiKey };

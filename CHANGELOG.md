@@ -6,6 +6,11 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ## [Unreleased]
 
+### Security
+
+- Gateway mode (`AUTH_MODE=gateway`) no longer falls back to the process environment. A `/mcp` request without both `X-Bitdefender-Api-Key` and `X-Bitdefender-Access-Url` (missing or blank) now gets 401 `Missing credentials`; before, it ran with `BITDEFENDER_API_KEY` / `BITDEFENDER_ACCESS_URL` when the process had them. In gateway mode those two variables are never read. Env mode (`AUTH_MODE` unset or `env`, stdio or HTTP) is unchanged.
+- The unauthenticated `/health` endpoint no longer reports whether credentials are configured (the `credentials` field is gone) and no longer reads them. It still answers 200 with `status`, `transport`, `mode` and `timestamp`.
+
 ### Fixed
 
 - `bitdefender_list_quarantine_items` with `companyId` returned nothing for a child company that had quarantined items. The tool did not send `companyId`, so for a partner key GravityZone returned the partner company's quarantine, and the per-page filter on `companyId` then dropped every item. `companyId` is now sent to `getQuarantineItemsList`, which takes it (default: the API key's own company), the local filter and its `companyFilter` block are gone, and `total`/`pagesCount` now describe the requested company.

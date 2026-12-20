@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { buildAuthHeaders, resolveAuthMode } from './auth.js';
+import { buildAuthHeaders, isGatewayMode, resolveAuthMode } from './auth.js';
 import { fetchWithRateLimitRetry, retryAfterSecondsOf } from './rate-limit.js';
 import { maxUpstreamBytes, readBoundedText } from './upstream.js';
 import { logger } from './utils/logger.js';
@@ -34,7 +34,9 @@ import type {
 
 // Request-scoped credential store. In gateway mode the HTTP layer runs each
 // request inside runWithCredentials({apiKey, accessUrl}); getCredentials()
-// reads from it. Falls back to process.env for stdio/single-tenant mode.
+// reads from it. Only env mode (AUTH_MODE unset or "env": stdio/single-tenant)
+// falls back to process.env. Gateway mode never does: a request that did not
+// bring its own credentials gets none.
 const credStore = new AsyncLocalStorage<BitdefenderCredentials>();
 
 export function runWithCredentials<T>(creds: BitdefenderCredentials, fn: () => T): T {
@@ -44,6 +46,10 @@ export function runWithCredentials<T>(creds: BitdefenderCredentials, fn: () => T
 export function getCredentials(): BitdefenderCredentials | null {
   const scoped = credStore.getStore();
   if (scoped?.apiKey && scoped?.accessUrl) return scoped;
+  if (isGatewayMode()) {
+    logger.warn('Missing credentials', { mode: 'gateway', hasRequestCredentials: false });
+    return null;
+  }
   const apiKey = process.env.BITDEFENDER_API_KEY;
   const accessUrl = process.env.BITDEFENDER_ACCESS_URL;
   if (!apiKey || !accessUrl) {

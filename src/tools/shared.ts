@@ -1,5 +1,6 @@
 import type { BitdefenderCredentials } from '../types.js';
 import type { CallToolResult } from './types.js';
+import { isGatewayMode } from '../auth.js';
 
 export function textResult(value: unknown): CallToolResult {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
@@ -12,6 +13,11 @@ export function errorResult(message: string): CallToolResult {
 
 /** Returns an error CallToolResult if credentials are missing, else null. */
 export function requireCredentials(creds: BitdefenderCredentials | null): CallToolResult | null {
+  if (!creds && isGatewayMode()) {
+    return errorResult(
+      'No Bitdefender credentials in this request. In gateway mode (AUTH_MODE=gateway) they come only from the X-Bitdefender-Api-Key and X-Bitdefender-Access-Url request headers.'
+    );
+  }
   if (!creds) {
     return errorResult('No Bitdefender credentials configured. Set BITDEFENDER_API_KEY and BITDEFENDER_ACCESS_URL.');
   }
