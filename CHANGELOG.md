@@ -13,6 +13,7 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ### Fixed
 
+- Rate-limit retry: a failure to release the unread response is logged instead of ignored.
 - `bitdefender_list_quarantine_items` with `companyId` returned nothing for a child company that had quarantined items. The tool did not send `companyId`, so for a partner key GravityZone returned the partner company's quarantine, and the per-page filter on `companyId` then dropped every item. `companyId` is now sent to `getQuarantineItemsList`, which takes it (default: the API key's own company), the local filter and its `companyFilter` block are gone, and `total`/`pagesCount` now describe the requested company.
 - `bitdefender_list_companies` without `companyId` failed on Control Centers without `companies/getCompaniesList` ("Method not found"). It now finds the partner's "Companies" folder (type 2) in the Network Inventory and lists the type-1 companies in it, with the same `page`/`perPage` paging and envelope. `getCompaniesList` is only tried when there is no such folder, and the error names both failures.
 

@@ -67,7 +67,14 @@ export async function fetchWithRateLimitRetry(
     const delay = retryDelayMs(attempt, retryAfterMs);
     if (delay === undefined) return res;
     logger.warn('GravityZone asked us to slow down; retrying', { status: res.status, path: label, delayMs: delay });
-    await res.body?.cancel().catch(() => undefined);
+    // Releasing the unread body is best-effort: a failure must not stop the
+    // retry, but it is recorded (status and error name only, never the body).
+    await res.body?.cancel().catch((error: unknown) => {
+      logger.debug('Could not cancel the rate-limited response body; retrying anyway', {
+        status: res.status,
+        error: error instanceof Error ? error.name : typeof error,
+      });
+    });
     await sleep(delay);
     res = await fetch(url, makeInit());
   }
