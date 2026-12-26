@@ -8,6 +8,7 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ### Security
 
+- Development only: vitest 5.1.2 and vite 8.4.6, which fix CVE-2026-140097 and the critical alerts in the test tools. The published server does not include them.
 - Gateway mode (`AUTH_MODE=gateway`) no longer falls back to the process environment. A `/mcp` request without both `X-Bitdefender-Api-Key` and `X-Bitdefender-Access-Url` (missing or blank) now gets 401 `Missing credentials`; before, it ran with `BITDEFENDER_API_KEY` / `BITDEFENDER_ACCESS_URL` when the process had them. In gateway mode those two variables are never read. Env mode (`AUTH_MODE` unset or `env`, stdio or HTTP) is unchanged.
 - The unauthenticated `/health` endpoint no longer reports whether credentials are configured (the `credentials` field is gone) and no longer reads them. It still answers 200 with `status`, `transport`, `mode` and `timestamp`.
 
